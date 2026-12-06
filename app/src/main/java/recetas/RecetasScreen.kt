@@ -16,17 +16,19 @@ import androidx.compose.ui.unit.dp
 fun RecetasScreen(
     inventario: List<ViverDisponible>,
     restriccionesFamilia: List<String> = emptyList(),
+    preferenciasFamilia: List<String> = emptyList(),
     onConsumirIngredientes: (RecetaRecomendada) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var momentoFiltro by remember { mutableStateOf(MomentoComida.TODOS) }
     var recetaDetalle by remember { mutableStateOf<RecetaRecomendada?>(null) }
 
-    val recomendaciones = remember(inventario, momentoFiltro, restriccionesFamilia) {
+    val recomendaciones = remember(inventario, momentoFiltro, restriccionesFamilia, preferenciasFamilia) {
         RecetasMotor.recomendar(
             inventario = inventario,
             momentoSeleccionado = momentoFiltro,
-            restriccionesFamilia = restriccionesFamilia
+            restriccionesFamilia = restriccionesFamilia,
+            preferenciasFamilia = preferenciasFamilia
         )
     }
 
@@ -48,7 +50,7 @@ fun RecetasScreen(
             text = if (inventario.isEmpty()) {
                 "Tu alacena está vacía. Agrega víveres en Alacena o escanea una factura para recibir ideas."
             } else {
-                "$listasParaHacer recetas listas con tus ${inventario.size} víveres registrados"
+                "$listasParaHacer recetas listas con tus${inventario.size} víveres registrados"
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -88,10 +90,18 @@ fun RecetasScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "${seleccionada.receta.momento.etiqueta} • ${seleccionada.receta.tiempoMinutos} min",
+                        text = "${seleccionada.receta.momento.etiqueta} •${seleccionada.receta.tiempoMinutos} min",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    if (!seleccionada.bloqueadaPorFamilia && seleccionada.coincideConPreferencia) {
+                        Text(
+                            text = "Coincide con las preferencias de la familia",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     Text(
                         text = seleccionada.receta.pasosResumen,
                         style = MaterialTheme.typography.bodyMedium
@@ -145,10 +155,18 @@ private fun RecetaCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "${item.receta.momento.etiqueta} • ${item.receta.tiempoMinutos} min",
+                        text = "${item.receta.momento.etiqueta} •${item.receta.tiempoMinutos} min",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (!item.bloqueadaPorFamilia && item.coincideConPreferencia) {
+                        Text(
+                            text = "★ Preferencia familiar",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
                 AssistChip(
                     onClick = {},
@@ -160,10 +178,10 @@ private fun RecetaCard(
                 item.ingredientesEvaluados.forEach { ing ->
                     val marca = if (ing.tieneSuficiente) "✓" else "•"
                     val det = "${ing.requerido.nombreClave.trim().replaceFirstChar { it.uppercase() }} " +
-                            "(necesitas ${ing.requerido.cantidadNecesaria.formatClean()} ${ing.requerido.unidad}, " +
+                            "(necesitas ${ing.requerido.cantidadNecesaria.formatClean()}${ing.requerido.unidad}, " +
                             "tienes ${ing.disponibleCantidad.formatClean()})"
                     Text(
-                        text = "$marca $det",
+                        text = "$marca$det",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (ing.tieneSuficiente) {
                             MaterialTheme.colorScheme.onSurface

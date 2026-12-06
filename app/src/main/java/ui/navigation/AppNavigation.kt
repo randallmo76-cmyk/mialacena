@@ -129,9 +129,18 @@ fun AppNavigation() {
                         .distinct()
                 }
 
+                val preferenciasFamilia = remember(miembrosFamilia) {
+                    miembrosFamilia
+                        .flatMap { miembro -> miembro.preferencias.split(",") }
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                }
+
                 RecetasScreen(
                     inventario = viveres,
                     restriccionesFamilia = restriccionesFamilia,
+                    preferenciasFamilia = preferenciasFamilia,
                     onConsumirIngredientes = { recetaSeleccionada ->
                         scope.launch(Dispatchers.IO) {
                             val usadosTexto = mutableListOf<String>()

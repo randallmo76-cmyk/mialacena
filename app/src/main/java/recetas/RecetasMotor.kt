@@ -35,7 +35,8 @@ data class RecetaRecomendada(
     val ingredientesEvaluados: List<IngredienteEvaluado>,
     val coincidencias: Int,
     val bloqueadaPorFamilia: Boolean,
-    val motivoBloqueo: String? = null
+    val motivoBloqueo: String? = null,
+    val coincideConPreferencia: Boolean = false
 ) {
     val estaCompleta: Boolean
         get() = !bloqueadaPorFamilia && ingredientesEvaluados.all { it.tieneSuficiente }
@@ -497,9 +498,14 @@ object RecetasMotor {
     fun recomendar(
         inventario: List<ViverDisponible>,
         momentoSeleccionado: MomentoComida,
-        restriccionesFamilia: List<String> = emptyList()
+        restriccionesFamilia: List<String> = emptyList(),
+        preferenciasFamilia: List<String> = emptyList()
     ): List<RecetaRecomendada> {
         val restriccionesNormalizadas = restriccionesFamilia
+            .map { normalizarTexto(it) }
+            .filter { it.isNotBlank() }
+
+        val preferenciasNormalizadas = preferenciasFamilia
             .map { normalizarTexto(it) }
             .filter { it.isNotBlank() }
 
@@ -521,8 +527,19 @@ object RecetasMotor {
                 }
 
                 val coincidenciaBloqueo = restriccionesNormalizadas.firstOrNull { restriccion ->
-                    receta.ingredientes.any { normalizarTexto(it.nombreClave).contains(restriccion) } ||
-                            normalizarTexto(receta.titulo).contains(restriccion)
+                    receta.ingredientes.any {
+                        normalizarTexto(it.nombreClave).contains(restriccion) ||
+                                coincideIngrediente(it.nombreClave, restriccion)
+                    } || normalizarTexto(receta.titulo).contains(restriccion)
+                }
+
+                val esPreferida = preferenciasNormalizadas.any { pref ->
+                    receta.ingredientes.any {
+                        normalizarTexto(it.nombreClave).contains(pref) ||
+                                coincideIngrediente(it.nombreClave, pref)
+                    } ||
+                            normalizarTexto(receta.titulo).contains(pref) ||
+                            normalizarTexto(receta.momento.etiqueta).contains(pref)
                 }
 
                 RecetaRecomendada(
@@ -530,12 +547,14 @@ object RecetasMotor {
                     ingredientesEvaluados = evaluados,
                     coincidencias = evaluados.count { it.tieneSuficiente },
                     bloqueadaPorFamilia = coincidenciaBloqueo != null,
-                    motivoBloqueo = coincidenciaBloqueo?.let { "Restricción familiar: $it" }
+                    motivoBloqueo = coincidenciaBloqueo?.let { "Restricción familiar: $it" },
+                    coincideConPreferencia = esPreferida
                 )
             }
             .sortedWith(
                 compareBy<RecetaRecomendada> { it.bloqueadaPorFamilia }
                     .thenByDescending { it.estaCompleta }
+                    .thenByDescending { !it.bloqueadaPorFamilia && it.coincideConPreferencia }
                     .thenByDescending { it.coincidencias }
             )
     }
