@@ -23,6 +23,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import data.local.AlacenaDatabase
+import data.local.ComidaHistorial
+import familia.FamiliaScreen
+import historial.HistorialScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import recetas.RecetasScreen
@@ -102,6 +105,7 @@ fun AppNavigation() {
                     AlacenaDatabase.getDatabase(context).alacenaDao()
                 }
                 val productosInventario by dao.getAllProductos().collectAsState(initial = emptyList())
+                val miembrosFamilia by dao.getAllFamilia().collectAsState(initial = emptyList())
 
                 val viveres = remember(productosInventario) {
                     productosInventario.map { prod ->
@@ -114,11 +118,24 @@ fun AppNavigation() {
                     }
                 }
 
+                val restriccionesFamilia = remember(miembrosFamilia) {
+                    miembrosFamilia
+                        .flatMap { miembro ->
+                            (miembro.ingredientesRechazados + "," + miembro.alergias)
+                                .split(",")
+                        }
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                }
+
                 RecetasScreen(
                     inventario = viveres,
-                    restriccionesFamilia = emptyList(),
+                    restriccionesFamilia = restriccionesFamilia,
                     onConsumirIngredientes = { recetaSeleccionada ->
                         scope.launch(Dispatchers.IO) {
+                            val usadosTexto = mutableListOf<String>()
+
                             recetaSeleccionada.ingredientesEvaluados.forEach { ing ->
                                 if (ing.requerido.cantidadNecesaria > 0.0) {
                                     val clave = ing.requerido.nombreClave.trim().lowercase()
@@ -131,15 +148,61 @@ fun AppNavigation() {
                                         dao.updateProducto(
                                             productoMatch.copy(cantidad = nuevaCantidad)
                                         )
+                                        usadosTexto.add("${productoMatch.nombre} (${ing.requerido.cantidadNecesaria} ${ing.requerido.unidad})")
                                     }
                                 }
                             }
+
+                            dao.insertComidaHistorial(
+                                ComidaHistorial(
+                                    nombreReceta = recetaSeleccionada.receta.titulo,
+                                    tipoComida = recetaSeleccionada.receta.momento.etiqueta,
+                                    ingredientesUsados = usadosTexto.joinToString(", ")
+                                )
+                            )
                         }
                     }
                 )
             }
-            composable(DestinoApp.Historial.ruta) { PantallaHistorial() }
-            composable(DestinoApp.Familia.ruta) { PantallaFamilia() }
+            composable(DestinoApp.Historial.ruta) {
+                val context = LocalContext.current
+                val dao = remember(context) {
+                    AlacenaDatabase.getDatabase(context).alacenaDao()
+                }
+                val compras by dao.getHistorialCompras().collectAsState(initial = emptyList())
+                val comidas by dao.getHistorialComidas().collectAsState(initial = emptyList())
+
+                HistorialScreen(
+                    compras = compras,
+                    comidas = comidas
+                )
+            }
+            composable(DestinoApp.Familia.ruta) {
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+                val dao = remember(context) {
+                    AlacenaDatabase.getDatabase(context).alacenaDao()
+                }
+                val miembros by dao.getAllFamilia().collectAsState(initial = emptyList())
+
+                FamiliaScreen(
+                    miembros = miembros,
+                    onGuardarMiembro = { miembro ->
+                        scope.launch(Dispatchers.IO) {
+                            if (miembro.id == 0) {
+                                dao.insertMiembroFamilia(miembro)
+                            } else {
+                                dao.updateMiembroFamilia(miembro)
+                            }
+                        }
+                    },
+                    onEliminarMiembro = { miembro ->
+                        scope.launch(Dispatchers.IO) {
+                            dao.deleteMiembroFamilia(miembro)
+                        }
+                    }
+                )
+            }
         }
     }
 }

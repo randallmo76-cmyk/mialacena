@@ -20,4 +20,28 @@ interface AlacenaDao {
 
     @Delete
     suspend fun deleteProducto(producto: ProductoInventario)
+
+    @Query("SELECT * FROM familia ORDER BY nombre ASC")
+    fun getAllFamilia(): Flow<List<MiembroFamilia>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMiembroFamilia(miembro: MiembroFamilia)
+
+    @Update
+    suspend fun updateMiembroFamilia(miembro: MiembroFamilia)
+
+    @Delete
+    suspend fun deleteMiembroFamilia(miembro: MiembroFamilia)
+
+    @Query("SELECT * FROM historial_compras ORDER BY fecha DESC")
+    fun getHistorialCompras(): Flow<List<CompraHistorial>>
+
+    @Insert
+    suspend fun insertCompraHistorial(compra: CompraHistorial)
+
+    @Query("SELECT * FROM historial_comidas ORDER BY fecha DESC")
+    fun getHistorialComidas(): Flow<List<ComidaHistorial>>
+
+    @Insert
+    suspend fun insertComidaHistorial(comida: ComidaHistorial)
 }

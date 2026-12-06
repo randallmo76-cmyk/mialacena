@@ -6,8 +6,13 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [ProductoInventario::class, MiembroFamilia::class], // agrega las que tengas
-    version = 1,
+    entities = [
+        ProductoInventario::class,
+        MiembroFamilia::class,
+        CompraHistorial::class,
+        ComidaHistorial::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class AlacenaDatabase : RoomDatabase() {
@@ -23,7 +28,9 @@ abstract class AlacenaDatabase : RoomDatabase() {
                     context.applicationContext,
                     AlacenaDatabase::class.java,
                     "alacena_database"
-                ).build()
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }
