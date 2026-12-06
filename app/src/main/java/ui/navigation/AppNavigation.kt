@@ -1,4 +1,5 @@
 package ui.navigation
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
@@ -8,20 +9,24 @@ import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import android.content.Context
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import data.local.AlacenaDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import recetas.RecetasScreen
+import recetas.ViverDisponible
 
 sealed class DestinoApp(val ruta: String, val titulo: String, val icono: ImageVector) {
     data object Alacena : DestinoApp("alacena", "Alacena", Icons.Default.Kitchen)
@@ -75,18 +80,12 @@ fun AppNavigation() {
         ) {
             composable(DestinoApp.Alacena.ruta) { PantallaAlacena() }
             composable(DestinoApp.Factura.ruta) {
-                val context = LocalContext.current
                 val scope = rememberCoroutineScope()
 
                 FacturaScannerScreen(
                     onGuardarItemsEnBaseDatos = { itemsAprobados, tipoDoc ->
                         scope.launch(Dispatchers.IO) {
-                            // TODO: Reemplaza este bloque con tu inserción real en Room DAO
-                            // Ejemplo de cómo recorrer cada producto aprobado:
-                            // val dao = MiBaseDeDatos.getInstance(context).alacenaDao()
                             itemsAprobados.forEach { item ->
-                                // Aquí guardas item.nombre, item.cantidad, item.unidad,
-                                // item.categoriaSugerida, item.precioTotal y un umbral por defecto
                                 android.util.Log.d(
                                     "MiAlacenaOCR",
                                     "Listo para guardar (${tipoDoc.etiqueta}): ${item.nombre} - ${item.cantidad} ${item.unidad} - Precio: ${item.precioTotal}"
@@ -96,7 +95,49 @@ fun AppNavigation() {
                     }
                 )
             }
-            composable(DestinoApp.Recetas.ruta) { PantallaRecetas() }
+            composable(DestinoApp.Recetas.ruta) {
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+                val dao = remember(context) {
+                    AlacenaDatabase.getDatabase(context).alacenaDao()
+                }
+                val productosInventario by dao.getAllProductos().collectAsState(initial = emptyList())
+
+                val viveres = remember(productosInventario) {
+                    productosInventario.map { prod ->
+                        ViverDisponible(
+                            nombre = prod.nombre,
+                            cantidad = prod.cantidad,
+                            unidad = prod.unidad,
+                            categoria = prod.categoria
+                        )
+                    }
+                }
+
+                RecetasScreen(
+                    inventario = viveres,
+                    restriccionesFamilia = emptyList(),
+                    onConsumirIngredientes = { recetaSeleccionada ->
+                        scope.launch(Dispatchers.IO) {
+                            recetaSeleccionada.ingredientesEvaluados.forEach { ing ->
+                                if (ing.requerido.cantidadNecesaria > 0.0) {
+                                    val clave = ing.requerido.nombreClave.trim().lowercase()
+                                    val productoMatch = productosInventario.firstOrNull {
+                                        it.nombre.lowercase().contains(clave) && it.cantidad > 0.0
+                                    }
+                                    if (productoMatch != null) {
+                                        val nuevaCantidad = (productoMatch.cantidad - ing.requerido.cantidadNecesaria)
+                                            .coerceAtLeast(0.0)
+                                        dao.updateProducto(
+                                            productoMatch.copy(cantidad = nuevaCantidad)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
+            }
             composable(DestinoApp.Historial.ruta) { PantallaHistorial() }
             composable(DestinoApp.Familia.ruta) { PantallaFamilia() }
         }
