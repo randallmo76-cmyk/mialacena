@@ -12,6 +12,9 @@ interface AlacenaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProducto(producto: ProductoInventario)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProductos(productos: List<ProductoInventario>)
+
     @Update
     suspend fun updateProducto(producto: ProductoInventario)
 

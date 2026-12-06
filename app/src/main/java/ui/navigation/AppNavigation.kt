@@ -11,6 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.content.Context
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -69,7 +74,28 @@ fun AppNavigation() {
             modifier = Modifier.padding(innerPadding)
         ) {
             composable(DestinoApp.Alacena.ruta) { PantallaAlacena() }
-            composable(DestinoApp.Factura.ruta) { PantallaFactura() }
+            composable(DestinoApp.Factura.ruta) {
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+
+                FacturaScannerScreen(
+                    onGuardarItemsEnBaseDatos = { itemsAprobados, tipoDoc ->
+                        scope.launch(Dispatchers.IO) {
+                            // TODO: Reemplaza este bloque con tu inserción real en Room DAO
+                            // Ejemplo de cómo recorrer cada producto aprobado:
+                            // val dao = MiBaseDeDatos.getInstance(context).alacenaDao()
+                            itemsAprobados.forEach { item ->
+                                // Aquí guardas item.nombre, item.cantidad, item.unidad,
+                                // item.categoriaSugerida, item.precioTotal y un umbral por defecto
+                                android.util.Log.d(
+                                    "MiAlacenaOCR",
+                                    "Listo para guardar (${tipoDoc.etiqueta}): ${item.nombre} - ${item.cantidad} ${item.unidad} - Precio: ${item.precioTotal}"
+                                )
+                            }
+                        }
+                    }
+                )
+            }
             composable(DestinoApp.Recetas.ruta) { PantallaRecetas() }
             composable(DestinoApp.Historial.ruta) { PantallaHistorial() }
             composable(DestinoApp.Familia.ruta) { PantallaFamilia() }

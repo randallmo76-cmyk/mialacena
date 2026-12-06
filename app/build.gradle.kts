@@ -61,4 +61,9 @@ dependencies {
     // Navegación e Íconos
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.compose.material.icons.extended)
+    // Escáner de facturas y listas (OCR offline + carga de miniaturas)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
 }
