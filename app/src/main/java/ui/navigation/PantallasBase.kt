@@ -1,4 +1,5 @@
 package ui.navigation
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,6 +18,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import data.local.AlacenaDatabase
 import data.local.ProductoInventario
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 // =====================================================
@@ -26,28 +28,49 @@ import kotlinx.coroutines.launch
 @Composable
 fun PantallaAlacena() {
     val context = LocalContext.current
-    val dao = remember { AlacenaDatabase.getDatabase(context).alacenaDao() }
+    val dao = remember(context) { AlacenaDatabase.getDatabase(context).alacenaDao() }
     val scope = rememberCoroutineScope()
 
     val productos by dao.getAllProductos().collectAsState(initial = emptyList())
 
     var categoriaSeleccionada by remember { mutableStateOf("Todos") }
+    var soloBajoStock by remember { mutableStateOf(false) }
     var mostrarDialogo by remember { mutableStateOf(false) }
 
-    val categorias = listOf("Todos", "Diario", "Frutas y Verduras", "Especias", "Frescos")
+    val categorias = listOf("Todos", "Diario", "Frutas y Verduras", "Especias", "Frescos", "Postres")
 
-    val productosFiltrados = remember(productos, categoriaSeleccionada) {
-        if (categoriaSeleccionada == "Todos") productos
-        else productos.filter { it.categoria == categoriaSeleccionada }
+    val productosBajoStock = remember(productos) {
+        productos.filter { it.cantidad <= it.umbralMinimo }
     }
 
-    val hayAlertas = productos.any { it.cantidad <= it.umbralMinimo }
+    val productosFiltrados = remember(productos, categoriaSeleccionada, soloBajoStock) {
+        productos.filter { prod ->
+            val pasaCategoria = categoriaSeleccionada == "Todos" || prod.categoria == categoriaSeleccionada
+            val pasaStock = !soloBajoStock || prod.cantidad <= prod.umbralMinimo
+            pasaCategoria && pasaStock
+        }
+    }
+
+    val hayAlertas = productosBajoStock.isNotEmpty()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Mi Alacena") },
                 actions = {
+                    if (hayAlertas) {
+                        IconButton(onClick = { soloBajoStock = !soloBajoStock }) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = "Filtrar bajo stock",
+                                tint = if (soloBajoStock) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
                     IconButton(onClick = { mostrarDialogo = true }) {
                         Icon(Icons.Default.Add, contentDescription = "Agregar producto")
                     }
@@ -69,7 +92,7 @@ fun PantallaAlacena() {
                 .padding(padding)
         ) {
             ScrollableTabRow(
-                selectedTabIndex = categorias.indexOf(categoriaSeleccionada),
+                selectedTabIndex = categorias.indexOf(categoriaSeleccionada).coerceAtLeast(0),
                 edgePadding = 16.dp
             ) {
                 categorias.forEach { categoria ->
@@ -82,6 +105,14 @@ fun PantallaAlacena() {
             }
 
             AnimatedVisibility(visible = hayAlertas) {
+                val nombresBajo = productosBajoStock.take(3).joinToString(", ") { it.nombre }
+                val extraCount = (productosBajoStock.size - 3).coerceAtLeast(0)
+                val resumenBajo = if (extraCount > 0) {
+                    "$nombresBajo y $extraCount más"
+                } else {
+                    nombresBajo
+                }
+
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -91,21 +122,44 @@ fun PantallaAlacena() {
                     ),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Spacer(Modifier.width(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "${productosBajoStock.size} producto(s) con stock bajo o agotado",
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            TextButton(onClick = { soloBajoStock = !soloBajoStock }) {
+                                Text(
+                                    text = if (soloBajoStock) "Ver todos" else "Filtrar",
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+
                         Text(
-                            text = "Hay productos con stock bajo o agotado",
+                            text = "Revisar: $resumenBajo",
                             color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
@@ -125,10 +179,11 @@ fun PantallaAlacena() {
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = if (categoriaSeleccionada == "Todos")
-                                "No hay productos en la alacena"
-                            else
-                                "No hay productos en esta categoría",
+                            text = when {
+                                soloBajoStock -> "No hay productos con stock bajo en este filtro"
+                                categoriaSeleccionada == "Todos" -> "No hay productos en la alacena"
+                                else -> "No hay productos en esta categoría"
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -140,24 +195,26 @@ fun PantallaAlacena() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(productosFiltrados, key = { it.id }) { producto ->
+                        val paso = pasoPorUnidad(producto.unidad)
                         ProductoItem(
                             producto = producto,
+                            paso = paso,
                             onIncrement = {
-                                scope.launch {
+                                scope.launch(Dispatchers.IO) {
                                     dao.updateProducto(
                                         producto.copy(
-                                            cantidad = producto.cantidad + 1,
+                                            cantidad = producto.cantidad + paso,
                                             fechaActualizacion = System.currentTimeMillis()
                                         )
                                     )
                                 }
                             },
                             onDecrement = {
-                                if (producto.cantidad > 0) {
-                                    scope.launch {
+                                if (producto.cantidad > 0.0) {
+                                    scope.launch(Dispatchers.IO) {
                                         dao.updateProducto(
                                             producto.copy(
-                                                cantidad = (producto.cantidad - 1).coerceAtLeast(0.0),
+                                                cantidad = (producto.cantidad - paso).coerceAtLeast(0.0),
                                                 fechaActualizacion = System.currentTimeMillis()
                                             )
                                         )
@@ -165,7 +222,7 @@ fun PantallaAlacena() {
                                 }
                             },
                             onDelete = {
-                                scope.launch {
+                                scope.launch(Dispatchers.IO) {
                                     dao.deleteProducto(producto)
                                 }
                             }
@@ -180,7 +237,7 @@ fun PantallaAlacena() {
         DialogoAgregarProducto(
             onDismiss = { mostrarDialogo = false },
             onConfirm = { nuevoProducto ->
-                scope.launch {
+                scope.launch(Dispatchers.IO) {
                     dao.insertProducto(nuevoProducto)
                 }
                 mostrarDialogo = false
@@ -189,22 +246,42 @@ fun PantallaAlacena() {
     }
 }
 
+private fun pasoPorUnidad(unidad: String): Double {
+    return when (unidad.trim().lowercase()) {
+        "gramos", "g" -> 50.0
+        "litros", "l" -> 0.5
+        else -> 1.0
+    }
+}
+
+private fun Double.formatearCantidad(): String {
+    return if (this % 1.0 == 0.0) {
+        this.toInt().toString()
+    } else {
+        String.format("%.1f", this)
+    }
+}
+
 @Composable
 private fun ProductoItem(
     producto: ProductoInventario,
+    paso: Double,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val esAgotado = producto.cantidad <= 0.0
     val esBajo = producto.cantidad <= producto.umbralMinimo
+    val etiquetaEstado = if (esAgotado) "¡Agotado!" else "¡Bajo!"
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (esBajo)
+            containerColor = if (esBajo) {
                 MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-            else
+            } else {
                 MaterialTheme.colorScheme.surfaceVariant
+            }
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -221,7 +298,7 @@ private fun ProductoItem(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = producto.categoria,
+                        text = "${producto.categoria} • Paso: ${paso.formatearCantidad()} ${producto.unidad}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -230,7 +307,7 @@ private fun ProductoItem(
                 if (esBajo) {
                     AssistChip(
                         onClick = {},
-                        label = { Text("¡Bajo!") },
+                        label = { Text(etiquetaEstado) },
                         colors = AssistChipDefaults.assistChipColors(
                             containerColor = MaterialTheme.colorScheme.error,
                             labelColor = MaterialTheme.colorScheme.onError
@@ -256,13 +333,13 @@ private fun ProductoItem(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onDecrement,
-                        enabled = producto.cantidad > 0
+                        enabled = producto.cantidad > 0.0
                     ) {
                         Icon(Icons.Default.Remove, contentDescription = "Restar")
                     }
 
                     Text(
-                        text = "${producto.cantidad.toInt()} ${producto.unidad}",
+                        text = "${producto.cantidad.formatearCantidad()} ${producto.unidad}",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(horizontal = 8.dp)
                     )
@@ -274,7 +351,7 @@ private fun ProductoItem(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "Mín: ${producto.umbralMinimo.toInt()}",
+                        text = "Mín: ${producto.umbralMinimo.formatearCantidad()}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -308,7 +385,7 @@ private fun DialogoAgregarProducto(
     var errorCantidad by remember { mutableStateOf(false) }
     var errorUmbral by remember { mutableStateOf(false) }
 
-    val categorias = listOf("Diario", "Frutas y Verduras", "Especias", "Frescos")
+    val categorias = listOf("Diario", "Frutas y Verduras", "Especias", "Frescos", "Postres")
     val unidades = listOf("unidades", "gramos", "litros", "paquetes")
 
     AlertDialog(
@@ -428,8 +505,8 @@ private fun DialogoAgregarProducto(
                     val umbral = umbralTexto.toDoubleOrNull()
 
                     errorNombre = !nombreValido
-                    errorCantidad = cantidad == null || cantidad < 0
-                    errorUmbral = umbral == null || umbral < 0
+                    errorCantidad = cantidad == null || cantidad < 0.0
+                    errorUmbral = umbral == null || umbral < 0.0
 
                     if (nombreValido && cantidad != null && umbral != null) {
                         onConfirm(
