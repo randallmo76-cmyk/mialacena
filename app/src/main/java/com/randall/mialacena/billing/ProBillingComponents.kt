@@ -186,7 +186,9 @@ fun ProPaywallDialog(
                 tint = MaterialTheme.colorScheme.primary
             )
         },
-        title = { Text("Desbloquear Mi Alacena Pro") },
+        title = {
+            Text(if (billingState.isPro) "Mi Alacena Pro activa" else "Desbloquear Mi Alacena Pro")
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(reasonText, style = MaterialTheme.typography.bodyMedium)
@@ -206,10 +208,23 @@ fun ProPaywallDialog(
         },
         confirmButton = {
             Button(
-                onClick = onBuyClick,
+                onClick = {
+                    if (billingState.isPro) {
+                        onDismiss()
+                    } else {
+                        onBuyClick()
+                    }
+                },
                 enabled = !billingState.isLoading
             ) {
-                Text(if (billingState.isPro) "Activa" else billingState.priceText)
+                if (billingState.isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(if (billingState.isPro) "Listo" else billingState.priceText)
+                }
             }
         },
         dismissButton = {
