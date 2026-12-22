@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.randall.mialacena.billing.FeatureLimits
 import data.local.AlacenaDatabase
 import data.local.ProductoInventario
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,10 @@ import kotlinx.coroutines.launch
 // =====================================================
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PantallaAlacena() {
+fun PantallaAlacena(
+    isPro: Boolean = false,
+    onSolicitarPro: (String) -> Unit = {}
+) {
     val context = LocalContext.current
     val dao = remember(context) { AlacenaDatabase.getDatabase(context).alacenaDao() }
     val scope = rememberCoroutineScope()
@@ -52,6 +56,16 @@ fun PantallaAlacena() {
     }
 
     val hayAlertas = productosBajoStock.isNotEmpty()
+    val puedeAgregarProducto = FeatureLimits.canAddProduct(productos.size, isPro)
+    val mensajeLimite = "Versión Free: límite de ${FeatureLimits.FREE_MAX_PRODUCTS} productos alcanzado. Desbloquea Pro para inventario ilimitado."
+
+    val intentarAbrirAgregar: () -> Unit = {
+        if (puedeAgregarProducto) {
+            mostrarDialogo = true
+        } else {
+            onSolicitarPro(mensajeLimite)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -71,7 +85,7 @@ fun PantallaAlacena() {
                             )
                         }
                     }
-                    IconButton(onClick = { mostrarDialogo = true }) {
+                    IconButton(onClick = intentarAbrirAgregar) {
                         Icon(Icons.Default.Add, contentDescription = "Agregar producto")
                     }
                 }
@@ -79,7 +93,7 @@ fun PantallaAlacena() {
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { mostrarDialogo = true },
+                onClick = intentarAbrirAgregar,
                 containerColor = MaterialTheme.colorScheme.primary
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Agregar")
@@ -102,6 +116,19 @@ fun PantallaAlacena() {
                         text = { Text(categoria) }
                     )
                 }
+            }
+
+            if (!isPro) {
+                Text(
+                    text = "Plan Free: ${productos.size}/${FeatureLimits.FREE_MAX_PRODUCTS} productos usados",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (puedeAgregarProducto) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
             }
 
             AnimatedVisibility(visible = hayAlertas) {
@@ -237,14 +264,36 @@ fun PantallaAlacena() {
         DialogoAgregarProducto(
             onDismiss = { mostrarDialogo = false },
             onConfirm = { nuevoProducto ->
-                scope.launch(Dispatchers.IO) {
-                    dao.insertProducto(nuevoProducto)
-                }
                 mostrarDialogo = false
+                scope.launch(Dispatchers.IO) {
+                    val countActual = dao.getAllProductosSnapshotCountSafe()
+                    if (FeatureLimits.canAddProduct(countActual, isPro)) {
+                        dao.insertProducto(nuevoProducto)
+                    } else {
+                        launch(Dispatchers.Main.immediate) {
+                            onSolicitarPro(mensajeLimite)
+                        }
+                    }
+                }
             }
         )
     }
 }
+
+private suspend fun data.local.AlacenaDao.getAllProductosSnapshotCountSafe(): Int {
+    return try {
+        var total = 0
+        getAllProductos().collect { lista ->
+            total = lista.size
+            throw StopCollectException()
+        }
+        total
+    } catch (_: StopCollectException) {
+        0
+    }
+}
+
+private class StopCollectException : Throwable()
 
 private fun pasoPorUnidad(unidad: String): Double {
     return when (unidad.trim().lowercase()) {

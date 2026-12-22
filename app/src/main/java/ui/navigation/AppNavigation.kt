@@ -2,7 +2,6 @@ package ui.navigation
 
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,7 +11,6 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.RestaurantMenu
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -20,7 +18,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,7 +79,6 @@ fun AppNavigation(
     }
 
     var paywallReason by remember { mutableStateOf<String?>(null) }
-    var blockedActionNotice by remember { mutableStateOf<String?>(null) }
 
     val productosInventario by dao.getAllProductos().collectAsState(initial = emptyList())
     val miembrosFamilia by dao.getAllFamilia().collectAsState(initial = emptyList())
@@ -159,10 +155,13 @@ fun AppNavigation(
             modifier = Modifier.padding(innerPadding)
         ) {
             composable(DestinoApp.Alacena.ruta) {
-                PantallaAlacena()
-                if (!billingState.isPro && productosInventario.size >= FeatureLimits.FREE_MAX_PRODUCTS) {
-                    blockedActionNotice = "Versión Free: tienes ${productosInventario.size}/${FeatureLimits.FREE_MAX_PRODUCTS} productos registrados. Pasa a Pro para agregar más sin límite."
-                }
+                PantallaAlacena(
+                    isPro = billingState.isPro,
+                    onSolicitarPro = { motivo ->
+                        onClearBillingMessage()
+                        paywallReason = motivo
+                    }
+                )
             }
             composable(DestinoApp.Factura.ruta) {
                 FacturaScannerScreen(
@@ -172,6 +171,7 @@ fun AppNavigation(
                             isPro = billingState.isPro
                         )
                         if (!allowedByProducts) {
+                            onClearBillingMessage()
                             paywallReason = "Versión Free: límite de ${FeatureLimits.FREE_MAX_PRODUCTS} productos alcanzado."
                             return@FacturaScannerScreen
                         }
@@ -268,6 +268,7 @@ fun AppNavigation(
                     onGuardarMiembro = { miembro ->
                         val esNuevo = miembro.id == 0
                         if (esNuevo && !FeatureLimits.canAddFamilyMember(miembrosFamilia.size, billingState.isPro)) {
+                            onClearBillingMessage()
                             paywallReason = "Versión Free: máximo ${FeatureLimits.FREE_MAX_FAMILY_MEMBERS} integrante en Familia."
                             return@FamiliaScreen
                         }
@@ -296,30 +297,6 @@ fun AppNavigation(
             onDismiss = { paywallReason = null },
             onBuyClick = onBuyPro,
             onRestoreClick = onRestorePro
-        )
-    }
-
-    if (blockedActionNotice != null) {
-        AlertDialog(
-            onDismissRequest = { blockedActionNotice = null },
-            title = { Text("Límite de versión gratuita") },
-            text = { Text(blockedActionNotice.orEmpty()) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val msg = blockedActionNotice
-                        blockedActionNotice = null
-                        paywallReason = msg
-                    }
-                ) {
-                    Text("Ver Pro")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { blockedActionNotice = null }) {
-                    Text("Entendido")
-                }
-            }
         )
     }
 }
