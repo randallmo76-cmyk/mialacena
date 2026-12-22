@@ -30,6 +30,7 @@ import coil.compose.AsyncImage
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.randall.mialacena.billing.FeatureLimits
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.io.File
@@ -37,6 +38,9 @@ import java.io.File
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FacturaScannerScreen(
+    isPro: Boolean = false,
+    productosActualesCount: Int = 0,
+    onLimiteAlcanzado: (String) -> Unit = {},
     onGuardarItemsEnBaseDatos: (List<ItemEscaneadoBorrador>, TipoDocumentoEscaneo) -> Unit
 ) {
     val context = LocalContext.current
@@ -73,7 +77,6 @@ fun FacturaScannerScreen(
         val tienePermiso = ContextCompat.checkSelfPermission(
             context, Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
-
         if (tienePermiso) {
             val nuevaUri = crearArchivoTemporalFoto(context)
             uriTemporalFoto = nuevaUri
@@ -167,7 +170,6 @@ fun FacturaScannerScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (fotosCapturadas.isEmpty()) "Tomar foto" else "+ Otro tramo")
                             }
-
                             if (fotosCapturadas.isNotEmpty()) {
                                 FilledTonalButton(
                                     enabled = !procesandoOcr,
@@ -237,7 +239,20 @@ fun FacturaScannerScreen(
                         )
                         Button(
                             onClick = {
-                                val aprobados = itemsDetectados.filter { it.seleccionado }
+                                val aprobados = itemsDetectados.filter { it.seleccionado && it.nombre.isNotBlank() }
+                                if (aprobados.isEmpty()) {
+                                    mensajeEstado = "Selecciona al menos un producto válido para guardar."
+                                    return@Button
+                                }
+                                if (!isPro) {
+                                    val cupoRestante = (FeatureLimits.FREE_MAX_PRODUCTS - productosActualesCount).coerceAtLeast(0)
+                                    if (cupoRestante == 0) {
+                                        onLimiteAlcanzado(
+                                            "Versión Free: alcanzaste el límite de ${FeatureLimits.FREE_MAX_PRODUCTS} productos."
+                                        )
+                                        return@Button
+                                    }
+                                }
                                 onGuardarItemsEnBaseDatos(aprobados, tipoDocumento)
                                 fotosCapturadas = emptyList()
                                 itemsDetectados = emptyList()
@@ -278,7 +293,6 @@ fun FacturaScannerScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically

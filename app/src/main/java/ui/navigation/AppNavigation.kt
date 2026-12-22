@@ -43,6 +43,8 @@ import com.randall.mialacena.billing.ProHeaderButton
 import com.randall.mialacena.billing.ProPaywallDialog
 import data.local.AlacenaDatabase
 import data.local.ComidaHistorial
+import data.local.CompraHistorial
+import data.local.ProductoInventario
 import familia.FamiliaScreen
 import historial.HistorialScreen
 import kotlinx.coroutines.Dispatchers
@@ -165,16 +167,14 @@ fun AppNavigation(
             }
             composable(DestinoApp.Factura.ruta) {
                 FacturaScannerScreen(
+                    isPro = billingState.isPro,
+                    productosActualesCount = productosInventario.size,
+                    onLimiteAlcanzado = { motivo ->
+                        onClearBillingMessage()
+                        paywallReason = motivo
+                    },
                     onGuardarItemsEnBaseDatos = { itemsAprobados, tipoDoc ->
-                        val allowedByProducts = FeatureLimits.canAddProduct(
-                            currentCount = productosInventario.size,
-                            isPro = billingState.isPro
-                        )
-                        if (!allowedByProducts) {
-                            onClearBillingMessage()
-                            paywallReason = "Versión Free: límite de ${FeatureLimits.FREE_MAX_PRODUCTS} productos alcanzado."
-                            return@FacturaScannerScreen
-                        }
+                        if (itemsAprobados.isEmpty()) return@FacturaScannerScreen
 
                         if (!billingState.isPro) {
                             usedOcrScans += 1
@@ -182,11 +182,76 @@ fun AppNavigation(
                         }
 
                         scope.launch(Dispatchers.IO) {
+                            val ahora = System.currentTimeMillis()
+                            var totalInventario = productosInventario.size
+                            var guardadosNuevosOActualizados = 0
+                            var omitidosPorLimite = false
+                            var montoTotal = 0.0
+
+                            val mapaExistentes = productosInventario
+                                .associateBy { it.nombre.trim().lowercase() }
+                                .toMutableMap()
+
                             itemsAprobados.forEach { item ->
-                                android.util.Log.d(
-                                    "MiAlacenaOCR",
-                                    "Listo para guardar (${tipoDoc.etiqueta}): ${item.nombre} - ${item.cantidad} ${item.unidad} - Precio: ${item.precioTotal}"
+                                val nombreLimpio = item.nombre.trim()
+                                if (nombreLimpio.isEmpty()) return@forEach
+
+                                val clave = nombreLimpio.lowercase()
+                                val cantidadValida = item.cantidad.coerceAtLeast(0.0)
+                                val unidadLimpia = item.unidad.trim().ifEmpty { "unidades" }
+                                montoTotal += item.precioTotal ?: 0.0
+
+                                val existente = mapaExistentes[clave]
+                                if (existente != null) {
+                                    val actualizado = existente.copy(
+                                        cantidad = existente.cantidad + cantidadValida,
+                                        fechaActualizacion = ahora
+                                    )
+                                    dao.updateProducto(actualizado)
+                                    mapaExistentes[clave] = actualizado
+                                    guardadosNuevosOActualizados += 1
+                                } else if (FeatureLimits.canAddProduct(totalInventario, billingState.isPro)) {
+                                    val nuevo = ProductoInventario(
+                                        nombre = nombreLimpio,
+                                        categoria = "Diario",
+                                        cantidad = cantidadValida,
+                                        unidad = unidadLimpia,
+                                        umbralMinimo = 1.0,
+                                        fechaActualizacion = ahora
+                                    )
+                                    dao.insertProducto(nuevo)
+                                    mapaExistentes[clave] = nuevo
+                                    totalInventario += 1
+                                    guardadosNuevosOActualizados += 1
+                                } else {
+                                    omitidosPorLimite = true
+                                }
+                            }
+
+                            if (guardadosNuevosOActualizados > 0) {
+                                val detalle = itemsAprobados.joinToString(", ") { item ->
+                                    val cant = if (item.cantidad % 1.0 == 0.0) {
+                                        item.cantidad.toInt().toString()
+                                    } else {
+                                        String.format("%.1f", item.cantidad)
+                                    }
+                                    "${item.nombre.trim()} ($cant ${item.unidad.trim().ifEmpty { "unidades" }})"
+                                }
+                                dao.insertCompraHistorial(
+                                    CompraHistorial(
+                                        fecha = ahora,
+                                        tienda = tipoDoc.etiqueta,
+                                        total = montoTotal,
+                                        detalleProductos = detalle
+                                    )
                                 )
+                            }
+
+                            if (omitidosPorLimite && !billingState.isPro) {
+                                launch(Dispatchers.Main.immediate) {
+                                    onClearBillingMessage()
+                                    paywallReason = "Versión Free: se alcanzó el límite de ${FeatureLimits.FREE_MAX_PRODUCTS} productos nuevos. Desbloquea Pro para agregar el resto."
+                                }
                             }
                         }
                     }
