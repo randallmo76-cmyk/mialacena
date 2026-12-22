@@ -9,6 +9,9 @@ interface AlacenaDao {
     @Query("SELECT * FROM inventario ORDER BY nombre ASC")
     fun getAllProductos(): Flow<List<ProductoInventario>>
 
+    @Query("SELECT COUNT(*) FROM inventario")
+    suspend fun countProductos(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProducto(producto: ProductoInventario)
 

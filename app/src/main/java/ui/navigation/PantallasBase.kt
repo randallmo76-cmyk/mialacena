@@ -266,7 +266,7 @@ fun PantallaAlacena(
             onConfirm = { nuevoProducto ->
                 mostrarDialogo = false
                 scope.launch(Dispatchers.IO) {
-                    val countActual = dao.getAllProductosSnapshotCountSafe()
+                    val countActual = dao.countProductos()
                     if (FeatureLimits.canAddProduct(countActual, isPro)) {
                         dao.insertProducto(nuevoProducto)
                     } else {
@@ -279,21 +279,6 @@ fun PantallaAlacena(
         )
     }
 }
-
-private suspend fun data.local.AlacenaDao.getAllProductosSnapshotCountSafe(): Int {
-    return try {
-        var total = 0
-        getAllProductos().collect { lista ->
-            total = lista.size
-            throw StopCollectException()
-        }
-        total
-    } catch (_: StopCollectException) {
-        0
-    }
-}
-
-private class StopCollectException : Throwable()
 
 private fun pasoPorUnidad(unidad: String): Double {
     return when (unidad.trim().lowercase()) {
@@ -467,7 +452,7 @@ private fun DialogoAgregarProducto(
                         label = { Text("Categoría") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedCategoria) },
                         modifier = Modifier
-                            .menuAnchor()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                             .fillMaxWidth()
                     )
                     ExposedDropdownMenu(
@@ -512,7 +497,7 @@ private fun DialogoAgregarProducto(
                         label = { Text("Unidad") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedUnidad) },
                         modifier = Modifier
-                            .menuAnchor()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
                             .fillMaxWidth()
                     )
                     ExposedDropdownMenu(
