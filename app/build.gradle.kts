@@ -48,11 +48,11 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+
     // Room (Base de datos offline)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
@@ -61,9 +61,12 @@ dependencies {
     // Navegación e Íconos
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.compose.material.icons.extended)
+
     // Escáner de facturas y listas (OCR offline + carga de miniaturas)
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
 
+    // Google Play Billing (Compras integradas / Pro Unlock)
+    implementation("com.android.billingclient:billing-ktx:8.0.0")
 }
