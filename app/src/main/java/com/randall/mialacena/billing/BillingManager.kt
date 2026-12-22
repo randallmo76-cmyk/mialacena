@@ -16,6 +16,7 @@ import com.android.billingclient.api.QueryPurchasesParams
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +49,11 @@ class BillingManager(
         when (billingResult.responseCode) {
             BillingClient.BillingResponseCode.OK -> {
                 scope.launch {
-                    handlePurchases(purchases.orEmpty())
+                    handlePurchases(
+                        purchases = purchases.orEmpty(),
+                        notifyIfEmpty = false,
+                        isAuthoritativeSync = false
+                    )
                 }
             }
             BillingClient.BillingResponseCode.USER_CANCELED -> {
@@ -58,9 +63,7 @@ class BillingManager(
                 )
             }
             BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> {
-                scope.launch {
-                    restorePurchases(showFeedback = true)
-                }
+                restorePurchases(showFeedback = true)
             }
             else -> {
                 _state.value = _state.value.copy(
@@ -141,12 +144,20 @@ class BillingManager(
     }
 
     fun launchPurchase(activity: Activity) {
-        val details = proProductDetails
-        if (!billingClient.isReady || details == null) {
+        if (!billingClient.isReady) {
             _state.value = _state.value.copy(
                 statusMessage = "Conectando con Google Play. Intenta de nuevo en un segundo."
             )
             startConnectionAndSync()
+            return
+        }
+
+        val details = proProductDetails
+        if (details == null) {
+            _state.value = _state.value.copy(
+                statusMessage = "La compra Pro no está disponible todavía. Intenta más tarde."
+            )
+            scope.launch { queryProductDetails() }
             return
         }
 
@@ -160,7 +171,15 @@ class BillingManager(
             .setProductDetailsParamsList(listOf(productParams))
             .build()
 
-        billingClient.launchBillingFlow(activity, billingFlowParams)
+        val launchResult = billingClient.launchBillingFlow(activity, billingFlowParams)
+        if (launchResult.responseCode != BillingClient.BillingResponseCode.OK) {
+            _state.value = _state.value.copy(
+                isLoading = false,
+                statusMessage = launchResult.debugMessage.ifBlank {
+                    "No se pudo abrir la ventana de compra."
+                }
+            )
+        }
     }
 
     fun restorePurchases(showFeedback: Boolean = true) {
@@ -182,7 +201,11 @@ class BillingManager(
             }
 
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                handlePurchases(purchases, notifyIfEmpty = showFeedback)
+                handlePurchases(
+                    purchases = purchases,
+                    notifyIfEmpty = showFeedback,
+                    isAuthoritativeSync = true
+                )
             } else {
                 _state.value = _state.value.copy(
                     isLoading = false,
@@ -194,29 +217,44 @@ class BillingManager(
 
     private suspend fun handlePurchases(
         purchases: List<Purchase>,
-        notifyIfEmpty: Boolean = false
+        notifyIfEmpty: Boolean = false,
+        isAuthoritativeSync: Boolean = true
     ) {
         var unlocked = false
+        var hasPending = false
 
         for (purchase in purchases) {
             val matchesPro = purchase.products.contains(productId)
-            val isValidState = purchase.purchaseState == Purchase.PurchaseState.PURCHASED
+            if (!matchesPro) continue
 
-            if (matchesPro && isValidState) {
-                if (!purchase.isAcknowledged) {
-                    acknowledgePurchase(purchase)
+            when (purchase.purchaseState) {
+                Purchase.PurchaseState.PURCHASED -> {
+                    if (!purchase.isAcknowledged) {
+                        acknowledgePurchase(purchase)
+                    }
+                    unlocked = true
                 }
-                unlocked = true
+                Purchase.PurchaseState.PENDING -> {
+                    hasPending = true
+                }
+                else -> Unit
             }
         }
 
-        saveProState(unlocked)
+        val finalProState = if (isAuthoritativeSync) {
+            unlocked
+        } else {
+            unlocked || _state.value.isPro
+        }
+
+        saveProState(finalProState)
         _state.value = _state.value.copy(
-            isPro = unlocked,
+            isPro = finalProState,
             isLoading = false,
             statusMessage = when {
-                unlocked && notifyIfEmpty -> "Versión Pro restaurada y activa."
-                unlocked -> null
+                finalProState && notifyIfEmpty -> "Versión Pro restaurada y activa."
+                hasPending -> "Tu pago está pendiente de confirmación en Google Play."
+                finalProState -> null
                 notifyIfEmpty -> "No se encontraron compras Pro en esta cuenta."
                 else -> _state.value.statusMessage
             }
@@ -245,6 +283,7 @@ class BillingManager(
 
     fun endConnection() {
         billingClient.endConnection()
+        scope.cancel()
     }
 
     companion object {
