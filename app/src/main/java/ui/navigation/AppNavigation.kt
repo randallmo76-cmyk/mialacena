@@ -1,5 +1,10 @@
 package ui.navigation
 
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
@@ -7,21 +12,38 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.RestaurantMenu
-import androidx.compose.material3.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.randall.mialacena.billing.BillingUiState
+import com.randall.mialacena.billing.FeatureLimits
+import com.randall.mialacena.billing.ProHeaderButton
+import com.randall.mialacena.billing.ProPaywallDialog
 import data.local.AlacenaDatabase
 import data.local.ComidaHistorial
 import familia.FamiliaScreen
@@ -40,8 +62,31 @@ sealed class DestinoApp(val ruta: String, val titulo: String, val icono: ImageVe
 }
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(
+    database: AlacenaDatabase = AlacenaDatabase.getDatabase(LocalContext.current),
+    billingState: BillingUiState = BillingUiState(),
+    onBuyPro: () -> Unit = {},
+    onRestorePro: () -> Unit = {},
+    onClearBillingMessage: () -> Unit = {}
+) {
+    val context = LocalContext.current
     val navController = rememberNavController()
+    val scope = rememberCoroutineScope()
+    val dao = remember(database) { database.alacenaDao() }
+
+    val prefs = remember(context) {
+        context.getSharedPreferences("mialacena_free_limits", Context.MODE_PRIVATE)
+    }
+    var usedOcrScans by remember {
+        mutableIntStateOf(prefs.getInt("used_ocr_scans", 0))
+    }
+
+    var paywallReason by remember { mutableStateOf<String?>(null) }
+    var blockedActionNotice by remember { mutableStateOf<String?>(null) }
+
+    val productosInventario by dao.getAllProductos().collectAsState(initial = emptyList())
+    val miembrosFamilia by dao.getAllFamilia().collectAsState(initial = emptyList())
+
     val destinos = listOf(
         DestinoApp.Alacena,
         DestinoApp.Factura,
@@ -51,11 +96,37 @@ fun AppNavigation() {
     )
 
     Scaffold(
+        topBar = {
+            Surface(
+                tonalElevation = 1.dp,
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (billingState.isPro) "Mi Alacena PRO" else "Mi Alacena (Free)",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    ProHeaderButton(
+                        isPro = billingState.isPro,
+                        priceText = billingState.priceText,
+                        onClick = {
+                            onClearBillingMessage()
+                            paywallReason = "Desbloquea inventario ilimitado, escaneo OCR sin límites y familia completa."
+                        }
+                    )
+                }
+            }
+        },
         bottomBar = {
             NavigationBar {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = navBackStackEntry?.destination
-
                 destinos.forEach { destino ->
                     val seleccionado = currentDestination?.hierarchy?.any { it.route == destino.ruta } == true
                     NavigationBarItem(
@@ -63,6 +134,12 @@ fun AppNavigation() {
                         label = { Text(destino.titulo, maxLines = 1) },
                         selected = seleccionado,
                         onClick = {
+                            if (destino == DestinoApp.Factura &&
+                                !FeatureLimits.canScanReceipt(usedOcrScans, billingState.isPro)
+                            ) {
+                                paywallReason = "Alcanzaste el límite gratuito de ${FeatureLimits.FREE_MAX_OCR_SCANS} escaneos OCR."
+                                return@NavigationBarItem
+                            }
                             navController.navigate(destino.ruta) {
                                 popUpTo(navController.graph.findStartDestination().id) {
                                     saveState = true
@@ -81,12 +158,29 @@ fun AppNavigation() {
             startDestination = DestinoApp.Alacena.ruta,
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(DestinoApp.Alacena.ruta) { PantallaAlacena() }
+            composable(DestinoApp.Alacena.ruta) {
+                PantallaAlacena()
+                if (!billingState.isPro && productosInventario.size >= FeatureLimits.FREE_MAX_PRODUCTS) {
+                    blockedActionNotice = "Versión Free: tienes ${productosInventario.size}/${FeatureLimits.FREE_MAX_PRODUCTS} productos registrados. Pasa a Pro para agregar más sin límite."
+                }
+            }
             composable(DestinoApp.Factura.ruta) {
-                val scope = rememberCoroutineScope()
-
                 FacturaScannerScreen(
                     onGuardarItemsEnBaseDatos = { itemsAprobados, tipoDoc ->
+                        val allowedByProducts = FeatureLimits.canAddProduct(
+                            currentCount = productosInventario.size,
+                            isPro = billingState.isPro
+                        )
+                        if (!allowedByProducts) {
+                            paywallReason = "Versión Free: límite de ${FeatureLimits.FREE_MAX_PRODUCTS} productos alcanzado."
+                            return@FacturaScannerScreen
+                        }
+
+                        if (!billingState.isPro) {
+                            usedOcrScans += 1
+                            prefs.edit().putInt("used_ocr_scans", usedOcrScans).apply()
+                        }
+
                         scope.launch(Dispatchers.IO) {
                             itemsAprobados.forEach { item ->
                                 android.util.Log.d(
@@ -99,14 +193,6 @@ fun AppNavigation() {
                 )
             }
             composable(DestinoApp.Recetas.ruta) {
-                val context = LocalContext.current
-                val scope = rememberCoroutineScope()
-                val dao = remember(context) {
-                    AlacenaDatabase.getDatabase(context).alacenaDao()
-                }
-                val productosInventario by dao.getAllProductos().collectAsState(initial = emptyList())
-                val miembrosFamilia by dao.getAllFamilia().collectAsState(initial = emptyList())
-
                 val viveres = remember(productosInventario) {
                     productosInventario.map { prod ->
                         ViverDisponible(
@@ -117,7 +203,6 @@ fun AppNavigation() {
                         )
                     }
                 }
-
                 val restriccionesFamilia = remember(miembrosFamilia) {
                     miembrosFamilia
                         .flatMap { miembro ->
@@ -128,7 +213,6 @@ fun AppNavigation() {
                         .filter { it.isNotBlank() }
                         .distinct()
                 }
-
                 val preferenciasFamilia = remember(miembrosFamilia) {
                     miembrosFamilia
                         .flatMap { miembro -> miembro.preferencias.split(",") }
@@ -136,7 +220,6 @@ fun AppNavigation() {
                         .filter { it.isNotBlank() }
                         .distinct()
                 }
-
                 RecetasScreen(
                     inventario = viveres,
                     restriccionesFamilia = restriccionesFamilia,
@@ -144,7 +227,6 @@ fun AppNavigation() {
                     onConsumirIngredientes = { recetaSeleccionada ->
                         scope.launch(Dispatchers.IO) {
                             val usadosTexto = mutableListOf<String>()
-
                             recetaSeleccionada.ingredientesEvaluados.forEach { ing ->
                                 if (ing.requerido.cantidadNecesaria > 0.0) {
                                     val clave = ing.requerido.nombreClave.trim().lowercase()
@@ -161,7 +243,6 @@ fun AppNavigation() {
                                     }
                                 }
                             }
-
                             dao.insertComidaHistorial(
                                 ComidaHistorial(
                                     nombreReceta = recetaSeleccionada.receta.titulo,
@@ -174,31 +255,24 @@ fun AppNavigation() {
                 )
             }
             composable(DestinoApp.Historial.ruta) {
-                val context = LocalContext.current
-                val dao = remember(context) {
-                    AlacenaDatabase.getDatabase(context).alacenaDao()
-                }
                 val compras by dao.getHistorialCompras().collectAsState(initial = emptyList())
                 val comidas by dao.getHistorialComidas().collectAsState(initial = emptyList())
-
                 HistorialScreen(
                     compras = compras,
                     comidas = comidas
                 )
             }
             composable(DestinoApp.Familia.ruta) {
-                val context = LocalContext.current
-                val scope = rememberCoroutineScope()
-                val dao = remember(context) {
-                    AlacenaDatabase.getDatabase(context).alacenaDao()
-                }
-                val miembros by dao.getAllFamilia().collectAsState(initial = emptyList())
-
                 FamiliaScreen(
-                    miembros = miembros,
+                    miembros = miembrosFamilia,
                     onGuardarMiembro = { miembro ->
+                        val esNuevo = miembro.id == 0
+                        if (esNuevo && !FeatureLimits.canAddFamilyMember(miembrosFamilia.size, billingState.isPro)) {
+                            paywallReason = "Versión Free: máximo ${FeatureLimits.FREE_MAX_FAMILY_MEMBERS} integrante en Familia."
+                            return@FamiliaScreen
+                        }
                         scope.launch(Dispatchers.IO) {
-                            if (miembro.id == 0) {
+                            if (esNuevo) {
                                 dao.insertMiembroFamilia(miembro)
                             } else {
                                 dao.updateMiembroFamilia(miembro)
@@ -213,5 +287,39 @@ fun AppNavigation() {
                 )
             }
         }
+    }
+
+    if (paywallReason != null) {
+        ProPaywallDialog(
+            billingState = billingState,
+            reasonText = paywallReason.orEmpty(),
+            onDismiss = { paywallReason = null },
+            onBuyClick = onBuyPro,
+            onRestoreClick = onRestorePro
+        )
+    }
+
+    if (blockedActionNotice != null) {
+        AlertDialog(
+            onDismissRequest = { blockedActionNotice = null },
+            title = { Text("Límite de versión gratuita") },
+            text = { Text(blockedActionNotice.orEmpty()) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val msg = blockedActionNotice
+                        blockedActionNotice = null
+                        paywallReason = msg
+                    }
+                ) {
+                    Text("Ver Pro")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { blockedActionNotice = null }) {
+                    Text("Entendido")
+                }
+            }
+        )
     }
 }
